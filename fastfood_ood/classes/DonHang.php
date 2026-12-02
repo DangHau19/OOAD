@@ -15,6 +15,19 @@ class DonHang
         if (!$items) {
             throw new Exception('Đơn hàng trống. Vui lòng chọn ít nhất một món.');
         }
+        if (!in_array($hinhThuc, ['Tại bàn', 'Mang đi'], true)) {
+            throw new Exception('Hình thức phục vụ không hợp lệ.');
+        }
+        if (mb_strlen($ghiChu) > 255) {
+            throw new Exception('Ghi chú đơn hàng tối đa 255 ký tự.');
+        }
+        if ($maKH !== null) {
+            $st = $this->db->prepare('SELECT 1 FROM KHACHHANG WHERE MaKH=?');
+            $st->execute([$maKH]);
+            if (!$st->fetchColumn()) {
+                throw new Exception('Khách hàng không tồn tại.');
+            }
+        }
 
         $this->db->beginTransaction();
         try {
@@ -56,7 +69,7 @@ class DonHang
                     $m = $st->fetch();
 
                     if (!$m) {
-                        throw new Exception('Món không tồn tại.');
+                        throw new Exception('Có món trong đơn không còn tồn tại. Vui lòng tải lại trang và chọn lại.');
                     }
                     if ($m['TrangThai'] !== 'Còn hàng') {
                         throw new Exception('Món "' . $m['TenMon'] . '" đã hết hàng/ngừng bán.');
@@ -64,7 +77,10 @@ class DonHang
 
                     $qty = (int) $it['qty'];
                     if ($qty < 1) {
-                        throw new Exception('Số lượng món không hợp lệ.');
+                        throw new Exception('Số lượng món "' . $m['TenMon'] . '" không hợp lệ (phải lớn hơn 0).');
+                    }
+                    if (mb_strlen(trim($it['note'] ?? '')) > 150) {
+                        throw new Exception('Ghi chú món "' . $m['TenMon'] . '" tối đa 150 ký tự.');
                     }
 
                     $line = $qty * (float) $m['DonGia'];

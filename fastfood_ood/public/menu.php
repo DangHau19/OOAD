@@ -3,6 +3,7 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../classes/MonAn.php';
 require_once __DIR__ . '/../classes/DanhMucMon.php';
 require_once __DIR__ . '/partials/auth.php';
+require_once __DIR__ . '/partials/helpers.php';
 
 // Use Case 1.3.5: các chức năng quản lý thực đơn dành cho Admin.
 requireLogin('Admin');
@@ -11,8 +12,12 @@ $pdo = db();
 $mon = new MonAn($pdo);
 $dm = new DanhMucMon($pdo);
 
-$msg = '';
+// Thông báo thành công được lưu qua redirect (tránh gửi lại form khi F5).
+$msg = $_SESSION['flash'] ?? '';
+unset($_SESSION['flash']);
 $err = '';
+$errField = null;      // tên trường bị lỗi để đánh dấu trên form
+$failedAction = '';    // thao tác POST bị lỗi
 $edit = null;
 $editCat = null;
 $searchSubmitted = isset($_GET['search']) && $_GET['search'] === '1';
@@ -20,6 +25,7 @@ $searchSubmitted = isset($_GET['search']) && $_GET['search'] === '1';
 // Giữ lại dữ liệu form khi thao tác bị lỗi để Admin sửa và gửi lại.
 $old = $_SERVER['REQUEST_METHOD'] === 'POST' ? $_POST : [];
 
+$action = '';
 try {
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = $_POST['action'] ?? '';
@@ -75,10 +81,34 @@ try {
             $dm->xoaDanhMuc(trim((string) ($_POST['id'] ?? '')));
             $msg = 'Xóa danh mục thành công.';
         }
+
+        // Thành công: chuyển hướng (Post/Redirect/Get) để F5 không gửi lại form.
+        if ($msg !== '') {
+            $_SESSION['flash'] = $msg;
+            header('Location: menu.php');
+            exit;
+        }
     }
 } catch (Throwable $e) {
-    $err = $e->getMessage();
+    $failedAction = $action;
+    $err = friendlyError($e);
+    if ($e instanceof ValidationException) {
+        $errField = $e->getField();
+    }
 }
+
+// Form nào chứa lỗi: lỗi hiển thị ngay trong form đó và giữ lại dữ liệu đã nhập.
+$errModal = $err !== '' ? (['add_cat' => 'catModal', 'add_mon' => 'monModal', 'edit_mon' => 'monModal'][$failedAction] ?? null) : null;
+$errInline = $err !== '' && $failedAction === 'edit_cat';
+$oldMon = [
+    'MaMon' => trim((string) ($old['MaMon'] ?? '')),
+    'TenMon' => trim((string) ($old['TenMon'] ?? '')),
+    'DonGia' => (string) ($old['DonGia'] ?? ''),
+    'HinhAnh' => trim((string) ($old['HinhAnh'] ?? '')),
+    'MoTa' => trim((string) ($old['MoTa'] ?? '')),
+    'TrangThai' => (string) ($old['TrangThai'] ?? 'Còn hàng'),
+    'MaDanhMuc' => trim((string) ($old['MaDanhMuc'] ?? '')),
+];
 
 // Truyền lỗi xác thực form theo đúng nhánh sự kiện phụ của Use Case.
 $kw = trim((string) ($_GET['kw'] ?? ''));
@@ -119,6 +149,22 @@ if (isset($_GET['edit']) && $_GET['edit'] !== '') {
 if (isset($_GET['editCat']) && $_GET['editCat'] !== '') {
     $editCat = $dm->find((string) $_GET['editCat']);
 }
+// Giữ lại dữ liệu người dùng đã nhập khi thao tác sửa bị lỗi.
+if ($failedAction === 'edit_mon') {
+    $edit = array_merge($mon->find($oldMon['MaMon']) ?? [], $oldMon);
+}
+if ($errInline) {
+    $editCat = [
+        'MaDanhMuc' => trim((string) ($old['id'] ?? '')),
+        'TenDanhMuc' => (string) ($old['name'] ?? ''),
+        'MoTa' => (string) ($old['desc'] ?? ''),
+    ];
+}
+// Giá trị hiển thị trong form thêm món / thêm danh mục khi bị lỗi.
+$monForm = $edit ?? ($failedAction === 'add_mon' ? $oldMon : []);
+$catForm = $failedAction === 'add_cat'
+    ? ['id' => (string) ($old['id'] ?? ''), 'name' => (string) ($old['name'] ?? ''), 'desc' => (string) ($old['desc'] ?? '')]
+    : [];
 
 
 $items = [];
@@ -133,7 +179,7 @@ try {
         true
     );
 } catch (Throwable $e) {
-    $err = $e->getMessage();
+    $err = friendlyError($e);
 }
 
 
@@ -152,13 +198,13 @@ require_once __DIR__ . '/partials/header.php';
 <?php if ($msg): ?>
     <div class="alert success">✓ <?= htmlspecialchars($msg) ?></div>
 <?php endif; ?>
-<?php if ($err): ?>
+<?php if ($err && !$errModal && !$errInline): ?>
     <div class="alert error">⚠ <?= htmlspecialchars($err) ?></div>
 <?php endif; ?>
 
 <!-- Use Case: Tìm kiếm thông tin thực đơn -->
 <div class="panel search-panel">
-    <form method="get" class="filter-grid">
+    <form method="get" class="filter-grid" novalidate>
         <input type="hidden" name="search" value="1">
         <input name="kw" value="<?= htmlspecialchars($kw) ?>" placeholder="Tên món / danh mục">
         <select name="cat">
@@ -204,7 +250,7 @@ require_once __DIR__ . '/partials/header.php';
                             <td><?= htmlspecialchars($c['MoTa'] ?? '') ?></td>
                             <td class="actions">
                                 <a href="?editCat=<?= urlencode($c['MaDanhMuc']) ?>#catForm">Sửa</a>
-                                <form method="post"
+                                <form method="post" action="menu.php" novalidate
                                     onsubmit="return confirm('Bạn có chắc muốn xóa danh mục này? Hệ thống sẽ kiểm tra dữ liệu liên quan trước khi xóa.');">
                                     <input type="hidden" name="action" value="delete_cat">
                                     <input type="hidden" name="id" value="<?= htmlspecialchars($c['MaDanhMuc']) ?>">
@@ -220,11 +266,14 @@ require_once __DIR__ . '/partials/header.php';
         <?php if ($editCat): ?>
             <div id="catForm" class="inline-form">
                 <h3>Sửa danh mục <?= htmlspecialchars($editCat['MaDanhMuc']) ?></h3>
-                <form method="post">
+                <?php if ($errInline): ?>
+                    <div class="alert error" role="alert">⚠ <?= htmlspecialchars($err) ?></div>
+                <?php endif; ?>
+                <form method="post" action="menu.php" novalidate>
                     <input type="hidden" name="action" value="edit_cat">
                     <input type="hidden" name="id" value="<?= htmlspecialchars($editCat['MaDanhMuc']) ?>">
                     <label>Tên danh mục
-                        <input required name="name" value="<?= htmlspecialchars($editCat['TenDanhMuc']) ?>">
+                        <input required name="name" maxlength="100" value="<?= htmlspecialchars($editCat['TenDanhMuc']) ?>">
                     </label>
                     <label>Mô tả
                         <textarea name="desc"><?= htmlspecialchars($editCat['MoTa'] ?? '') ?></textarea>
@@ -266,7 +315,7 @@ require_once __DIR__ . '/partials/header.php';
                         <div class="row-actions">
                             <a class="btn small" href="?edit=<?= urlencode($m['MaMon']) ?>">Sửa</a>
                             <?php if ($m['TrangThai'] !== 'Ngừng bán'): ?>
-                                <form method="post"
+                                <form method="post" action="menu.php" novalidate
                                     onsubmit="return confirm('Bạn có chắc muốn xóa món này? Hệ thống sẽ kiểm tra liên kết đơn hàng. Nếu có liên kết, món không thể xóa và sẽ được gợi ý chuyển sang Ngừng bán.');">
                                     <input type="hidden" name="action" value="delete_mon">
                                     <input type="hidden" name="id" value="<?= htmlspecialchars($m['MaMon']) ?>">
@@ -289,8 +338,10 @@ require_once __DIR__ . '/partials/header.php';
     <div class="modal-card">
         <button class="modal-close" onclick="closeModal('monModal')">×</button>
         <h2><?= $edit ? 'Sửa món ăn' : 'Thêm món ăn' ?></h2>
-        <p class="muted"></p>
-        <form method="post" class="form-grid">
+        <?php if ($errModal === 'monModal'): ?>
+            <div class="alert error" role="alert">⚠ <?= htmlspecialchars($err) ?></div>
+        <?php endif; ?>
+        <form method="post" action="menu.php" class="form-grid" novalidate>
             <?php if ($edit): ?>
                 <input type="hidden" name="action" value="edit_mon">
                 <input type="hidden" name="MaMon" value="<?= htmlspecialchars($edit['MaMon']) ?>">
@@ -300,22 +351,23 @@ require_once __DIR__ . '/partials/header.php';
             <?php else: ?>
                 <input type="hidden" name="action" value="add_mon">
                 <label>Mã món
-                    <input required name="MaMon" placeholder="MA012">
+                    <input required name="MaMon" maxlength="10" placeholder="MA012"
+                        value="<?= htmlspecialchars($monForm['MaMon'] ?? '') ?>">
                 </label>
             <?php endif; ?>
 
             <label>Tên món
-                <input required name="TenMon" value="<?= htmlspecialchars($edit['TenMon'] ?? '') ?>">
+                <input required name="TenMon" maxlength="100" value="<?= htmlspecialchars($monForm['TenMon'] ?? '') ?>">
             </label>
             <label>Đơn giá
                 <input required type="number" min="0" step="1000" name="DonGia"
-                    value="<?= htmlspecialchars($edit['DonGia'] ?? '') ?>">
+                    value="<?= htmlspecialchars($monForm['DonGia'] ?? '') ?>">
             </label>
             <label>Danh mục
                 <select required name="MaDanhMuc">
                     <option value="">-- Chọn --</option>
                     <?php foreach ($cats as $c): ?>
-                        <option value="<?= htmlspecialchars($c['MaDanhMuc']) ?>" <?= ($edit['MaDanhMuc'] ?? '') === $c['MaDanhMuc'] ? 'selected' : '' ?>>
+                        <option value="<?= htmlspecialchars($c['MaDanhMuc']) ?>" <?= ($monForm['MaDanhMuc'] ?? '') === $c['MaDanhMuc'] ? 'selected' : '' ?>>
                             <?= htmlspecialchars($c['TenDanhMuc']) ?>
                         </option>
                     <?php endforeach; ?>
@@ -324,17 +376,17 @@ require_once __DIR__ . '/partials/header.php';
             <label>Trạng thái
                 <select name="TrangThai">
                     <?php foreach (['Còn hàng', 'Hết hàng', 'Ngừng bán'] as $status): ?>
-                        <option value="<?= $status ?>" <?= ($edit['TrangThai'] ?? 'Còn hàng') === $status ? 'selected' : '' ?>>
+                        <option value="<?= $status ?>" <?= ($monForm['TrangThai'] ?? 'Còn hàng') === $status ? 'selected' : '' ?>>
                             <?= $status ?></option>
                     <?php endforeach; ?>
                 </select>
             </label>
             <label>Hình ảnh
-                <input name="HinhAnh" value="<?= htmlspecialchars($edit['HinhAnh'] ?? '') ?>"
+                <input name="HinhAnh" maxlength="255" value="<?= htmlspecialchars($monForm['HinhAnh'] ?? '') ?>"
                     placeholder="assets/images/burger.svg">
             </label>
             <label class="span2">Mô tả
-                <textarea name="MoTa" rows="3"><?= htmlspecialchars($edit['MoTa'] ?? '') ?></textarea>
+                <textarea name="MoTa" rows="3" maxlength="255"><?= htmlspecialchars($monForm['MoTa'] ?? '') ?></textarea>
             </label>
             <div class="span2 form-note">
 
@@ -352,16 +404,20 @@ require_once __DIR__ . '/partials/header.php';
     <div class="modal-card">
         <button class="modal-close" onclick="closeModal('catModal')">×</button>
         <h2>Thêm danh mục</h2>
-        <form method="post">
+        <?php if ($errModal === 'catModal'): ?>
+            <div class="alert error" role="alert">⚠ <?= htmlspecialchars($err) ?></div>
+        <?php endif; ?>
+        <form method="post" action="menu.php" novalidate>
             <input type="hidden" name="action" value="add_cat">
             <label>Mã danh mục
-                <input required name="id" placeholder="DM06">
+                <input required name="id" maxlength="10" placeholder="DM06"
+                    value="<?= htmlspecialchars($catForm['id'] ?? '') ?>">
             </label>
             <label>Tên danh mục
-                <input required name="name">
+                <input required name="name" maxlength="100" value="<?= htmlspecialchars($catForm['name'] ?? '') ?>">
             </label>
             <label>Mô tả
-                <textarea name="desc"></textarea>
+                <textarea name="desc" maxlength="255"><?= htmlspecialchars($catForm['desc'] ?? '') ?></textarea>
             </label>
             <div class="form-note"></div>
             <button class="btn primary" type="submit">Lưu</button>
@@ -370,9 +426,16 @@ require_once __DIR__ . '/partials/header.php';
     </div>
 </div>
 
-<?php if ($edit): ?>
+<?php if ($edit && !$errModal): ?>
     <script>
         document.addEventListener('DOMContentLoaded', () => openModal('monModal'));
+    </script>
+<?php endif; ?>
+<?php if ($errModal || $errInline): ?>
+    <script>
+        // Mở lại đúng form bị lỗi, đánh dấu ô nhập sai và đưa con trỏ vào đó.
+        document.addEventListener('DOMContentLoaded', () =>
+            showFormError(<?= json_encode($errModal ?: 'catForm') ?>, <?= json_encode($errField) ?>));
     </script>
 <?php endif; ?>
 

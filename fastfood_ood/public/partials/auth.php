@@ -9,6 +9,9 @@ function requireLogin(?string $role = null): void
     }
     if ($role && $_SESSION['user']['VaiTro'] !== 'Admin' && $_SESSION['user']['VaiTro'] !== $role) {
         http_response_code(403);
-        die('Không đủ quyền truy cập.');
+        die('<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>Không đủ quyền</title>'
+            . '<link rel="stylesheet" href="assets/style.css"></head><body><main class="container">'
+            . '<div class="alert error" role="alert">⚠ Bạn không đủ quyền truy cập chức năng này.</div>'
+            . '<a class="btn" href="dashboard.php">Về trang tổng quan</a></main></body></html>');
     }
 }

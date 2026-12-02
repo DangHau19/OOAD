@@ -240,6 +240,17 @@ a {
   color: #a6222b;
   border: 1px solid #ffd0d0;
 }
+input.invalid,
+select.invalid,
+textarea.invalid {
+  border-color: #d93025;
+  background: #fff7f7;
+  box-shadow: 0 0 0 3px rgba(217, 48, 37, 0.12);
+}
+.modal-card .alert,
+.inline-form .alert {
+  margin: 0 0 14px;
+}
 .search-panel {
   padding: 16px;
 }

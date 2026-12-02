@@ -7,6 +7,34 @@ function closeModal(id) {
 document.addEventListener("click", (e) => {
   if (e.target.classList.contains("modal")) e.target.classList.remove("open");
 });
+// Gõ lại vào ô đang báo lỗi thì bỏ đánh dấu lỗi.
+document.addEventListener("input", (e) => e.target.classList?.remove("invalid"));
+// Mở form bị lỗi từ server, đánh dấu ô nhập sai và đưa con trỏ vào đó.
+function showFormError(containerId, field) {
+  const box = document.getElementById(containerId);
+  if (!box) return;
+  if (box.classList.contains("modal")) openModal(containerId);
+  const el = field ? box.querySelector(`[name="${field}"]`) : null;
+  if (el) {
+    el.classList.add("invalid");
+    el.focus();
+  }
+  box.scrollIntoView({ block: "nearest" });
+}
+// Hiển thị lỗi kiểm tra phía trình duyệt ngay trên form (thay cho alert()).
+function showClientError(msg, el) {
+  const box = document.getElementById("clientError");
+  if (box) {
+    box.textContent = "⚠ " + msg;
+    box.style.display = "block";
+    box.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  if (el) el.classList.add("invalid");
+}
+function clearClientError() {
+  const box = document.getElementById("clientError");
+  if (box) box.style.display = "none";
+}
 function toggleTables() {
   const r = document.querySelector("input[name=hinhThuc]:checked");
   const b = document.getElementById("tableBox");
@@ -75,11 +103,31 @@ function esc(s) {
 document.addEventListener("DOMContentLoaded", () => {
   toggleTables();
   const f = document.getElementById("orderForm");
+  // Khôi phục giỏ hàng khi server báo lỗi (tránh mất các món đã chọn).
+  if (window.__restoreCart && Array.isArray(window.__restoreCart)) {
+    window.__restoreCart.forEach((x) =>
+      cart.push({
+        id: String(x.id),
+        name: x.name,
+        price: +x.price,
+        qty: Math.max(1, +x.qty || 1),
+        note: x.note || "",
+      }),
+    );
+    renderCart();
+  }
   if (f)
     f.addEventListener("submit", (e) => {
+      clearClientError();
+      const hinhThuc = document.querySelector("input[name=hinhThuc]:checked");
+      const ban = document.querySelector("select[name=maBan]");
       if (!cart.length) {
         e.preventDefault();
-        alert("Đơn hàng trống. Vui lòng chọn ít nhất một món.");
+        showClientError("Đơn hàng trống. Vui lòng chọn ít nhất một món.");
+      } else if (hinhThuc && hinhThuc.value === "Tại bàn" && ban && !ban.value) {
+        e.preventDefault();
+        showClientError("Vui lòng chọn bàn phục vụ.", ban);
+        ban.focus();
       } else {
         document
           .querySelectorAll('#items input[name="note[]"]')

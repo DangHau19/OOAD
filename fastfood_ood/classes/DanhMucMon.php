@@ -4,6 +4,8 @@
  * Thuộc tính: maDanhMuc, tenDanhMuc, moTa.
  * Phương thức: themMon(), suaDanhMuc(), xoaDanhMuc().
  */
+require_once __DIR__ . '/ValidationException.php';
+
 class DanhMucMon
 {
     public function __construct(private PDO $db)
@@ -42,14 +44,19 @@ class DanhMucMon
         $name = trim($name);
         $desc = trim($desc);
 
-        if ($id === '' || $name === '') {
-            throw new InvalidArgumentException('Thiếu thông tin bắt buộc: mã hoặc tên danh mục.');
+        if ($id === '') {
+            throw new ValidationException('Thiếu thông tin bắt buộc: mã danh mục.', 'id');
         }
+        if (!preg_match('/^[A-Za-z0-9_-]{1,10}$/', $id)) {
+            throw new ValidationException('Mã danh mục chỉ gồm chữ, số, "-" hoặc "_" và tối đa 10 ký tự.', 'id');
+        }
+        $this->assertName($name);
+        $this->assertDesc($desc);
 
         $st = $this->db->prepare('SELECT 1 FROM DANHMUCMON WHERE MaDanhMuc = ?');
         $st->execute([$id]);
         if ($st->fetchColumn()) {
-            throw new RuntimeException('Mã danh mục đã tồn tại trong hệ thống.');
+            throw new ValidationException('Mã danh mục đã tồn tại trong hệ thống.', 'id');
         }
 
         $this->assertUniqueName($name);
@@ -61,9 +68,8 @@ class DanhMucMon
     public function suaDanhMuc(string $id, string $name, string $desc): bool
     {
         $name = trim($name);
-        if ($name === '') {
-            throw new InvalidArgumentException('Thiếu thông tin bắt buộc: tên danh mục.');
-        }
+        $this->assertName($name);
+        $this->assertDesc(trim($desc));
         $this->assertExists($id);
         $this->assertUniqueName($name, $id);
 
@@ -99,6 +105,23 @@ class DanhMucMon
         $this->xoaDanhMuc($id);
     }
 
+    private function assertName(string $name): void
+    {
+        if ($name === '') {
+            throw new ValidationException('Thiếu thông tin bắt buộc: tên danh mục.', 'name');
+        }
+        if (mb_strlen($name) > 100) {
+            throw new ValidationException('Tên danh mục tối đa 100 ký tự.', 'name');
+        }
+    }
+
+    private function assertDesc(string $desc): void
+    {
+        if (mb_strlen($desc) > 255) {
+            throw new ValidationException('Mô tả danh mục tối đa 255 ký tự.', 'desc');
+        }
+    }
+
     private function assertUniqueName(string $name, ?string $ignore = null): void
     {
         $sql = 'SELECT MaDanhMuc FROM DANHMUCMON WHERE TenDanhMuc=?';
@@ -110,7 +133,7 @@ class DanhMucMon
         $st = $this->db->prepare($sql);
         $st->execute($params);
         if ($st->fetch()) {
-            throw new RuntimeException('Tên danh mục đã tồn tại trong hệ thống.');
+            throw new ValidationException('Tên danh mục đã tồn tại trong hệ thống.', 'name');
         }
     }
 

@@ -9,6 +9,8 @@
  * Các phương thức create/update/delete bên dưới là thao tác persistence
  * cần thiết để hiện thực Use Case quản lý thực đơn.
  */
+require_once __DIR__ . '/ValidationException.php';
+
 class MonAn
 {
     public function __construct(private PDO $db)
@@ -160,6 +162,7 @@ class MonAn
     public function update(string $id, array $d): void
     {
         $this->validate($d);
+        $this->assertExists($id, 'sửa');
         $this->assertUniqueName($d['TenMon'], $id);
         $this->assertCategoryExists($d['MaDanhMuc']);
 
@@ -208,20 +211,40 @@ class MonAn
 
     private function validate(array $d): void
     {
-        if (trim((string) ($d['MaMon'] ?? '')) === '') {
-            throw new InvalidArgumentException('Thiếu mã món.');
+        $ma = trim((string) ($d['MaMon'] ?? ''));
+        $ten = trim((string) ($d['TenMon'] ?? ''));
+        $gia = $d['DonGia'] ?? null;
+        $dm = trim((string) ($d['MaDanhMuc'] ?? ''));
+
+        if ($ma === '') {
+            throw new ValidationException('Thiếu thông tin bắt buộc: mã món.', 'MaMon');
         }
-        if (trim((string) ($d['TenMon'] ?? '')) === '') {
-            throw new InvalidArgumentException('Thiếu thông tin bắt buộc: tên món.');
+        if (!preg_match('/^[A-Za-z0-9_-]{1,10}$/', $ma)) {
+            throw new ValidationException('Mã món chỉ gồm chữ, số, "-" hoặc "_" và tối đa 10 ký tự.', 'MaMon');
         }
-        if (!is_numeric($d['DonGia'] ?? null) || (float) $d['DonGia'] < 0) {
-            throw new InvalidArgumentException('Giá trị giá bán không hợp lệ.');
+        if ($ten === '') {
+            throw new ValidationException('Thiếu thông tin bắt buộc: tên món.', 'TenMon');
         }
-        if (trim((string) ($d['MaDanhMuc'] ?? '')) === '') {
-            throw new InvalidArgumentException('Thiếu thông tin bắt buộc: danh mục.');
+        if (mb_strlen($ten) > 100) {
+            throw new ValidationException('Tên món tối đa 100 ký tự.', 'TenMon');
+        }
+        if ($gia === null || trim((string) $gia) === '') {
+            throw new ValidationException('Thiếu thông tin bắt buộc: đơn giá.', 'DonGia');
+        }
+        if (!is_numeric($gia) || (float) $gia < 0 || (float) $gia > 9999999999999) {
+            throw new ValidationException('Giá trị giá bán không hợp lệ.', 'DonGia');
+        }
+        if ($dm === '') {
+            throw new ValidationException('Thiếu thông tin bắt buộc: danh mục.', 'MaDanhMuc');
         }
         if (!in_array($d['TrangThai'] ?? '', ['Còn hàng', 'Hết hàng', 'Ngừng bán'], true)) {
-            throw new InvalidArgumentException('Trạng thái món ăn không hợp lệ.');
+            throw new ValidationException('Trạng thái món ăn không hợp lệ.', 'TrangThai');
+        }
+        if (mb_strlen((string) ($d['HinhAnh'] ?? '')) > 255) {
+            throw new ValidationException('Đường dẫn hình ảnh tối đa 255 ký tự.', 'HinhAnh');
+        }
+        if (mb_strlen((string) ($d['MoTa'] ?? '')) > 255) {
+            throw new ValidationException('Mô tả món tối đa 255 ký tự.', 'MoTa');
         }
     }
 
@@ -236,7 +259,7 @@ class MonAn
         $st = $this->db->prepare($sql);
         $st->execute($params);
         if ($st->fetch()) {
-            throw new RuntimeException('Tên món ăn đã tồn tại trong hệ thống.');
+            throw new ValidationException('Tên món ăn đã tồn tại trong hệ thống.', 'TenMon');
         }
     }
 
@@ -245,7 +268,7 @@ class MonAn
         $st = $this->db->prepare('SELECT 1 FROM DANHMUCMON WHERE MaDanhMuc = ?');
         $st->execute([$id]);
         if (!$st->fetchColumn()) {
-            throw new RuntimeException('Danh mục món ăn không tồn tại.');
+            throw new ValidationException('Danh mục món ăn không tồn tại.', 'MaDanhMuc');
         }
     }
 
@@ -254,16 +277,16 @@ class MonAn
         $st = $this->db->prepare('SELECT 1 FROM MONAN WHERE MaMon = ?');
         $st->execute([$id]);
         if ($st->fetchColumn()) {
-            throw new RuntimeException('Mã món đã tồn tại trong hệ thống.');
+            throw new ValidationException('Mã món đã tồn tại trong hệ thống.', 'MaMon');
         }
     }
 
-    private function assertExists(string $id): void
+    private function assertExists(string $id, string $action = 'xóa'): void
     {
         $st = $this->db->prepare('SELECT 1 FROM MONAN WHERE MaMon = ?');
         $st->execute([$id]);
         if (!$st->fetchColumn()) {
-            throw new RuntimeException('Không tìm thấy món ăn cần xóa.');
+            throw new RuntimeException('Không tìm thấy món ăn cần ' . $action . '.');
         }
     }
 }

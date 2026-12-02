@@ -3,6 +3,7 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../classes/DonHang.php';
 require_once __DIR__ . '/../classes/MonAn.php';
 require_once __DIR__ . '/partials/auth.php';
+require_once __DIR__ . '/partials/helpers.php';
 
 requireLogin();
 
@@ -13,6 +14,7 @@ $msg = '';
 $err = '';
 $orderInfo = null;
 $orderItems = [];
+$old = $_SERVER['REQUEST_METHOD'] === 'POST' ? $_POST : [];   // giữ lại lựa chọn khi đặt đơn bị lỗi
 
 if (
     $_SERVER['REQUEST_METHOD'] === 'POST'
@@ -71,7 +73,7 @@ if (
         $msg = 'Đơn hàng đã được gửi đến bộ phận chế biến!';
 
     } catch (Throwable $e) {
-        $err = $e->getMessage();
+        $err = friendlyError($e);
     }
 }
 
@@ -82,6 +84,28 @@ $categories = $pdo->query("
     FROM DANHMUCMON
     ORDER BY TenDanhMuc
 ")->fetchAll(PDO::FETCH_ASSOC);
+
+// Khi server báo lỗi: dựng lại giỏ hàng từ dữ liệu đã gửi (giá/tên lấy từ CSDL, không tin dữ liệu form).
+$restoreCart = [];
+if ($err && !$orderInfo) {
+    $byId = [];
+    foreach ($foods as $f) {
+        $byId[$f['MaMon']] = $f;
+    }
+    foreach (($old['ma'] ?? []) as $i => $ma) {
+        if (!isset($byId[$ma])) {
+            continue;
+        }
+        $restoreCart[] = [
+            'id' => $ma,
+            'name' => $byId[$ma]['TenMon'],
+            'price' => (float) $byId[$ma]['DonGia'],
+            'qty' => max(1, (int) ($old['qty'][$i] ?? 1)),
+            'note' => (string) ($old['note'][$i] ?? ''),
+        ];
+    }
+}
+$oldHinhThuc = $old['hinhThuc'] ?? 'Tại bàn';
 
 $tables = $pdo->query("SELECT * FROM BAN ORDER BY MaBan")->fetchAll();
 $customers = $pdo->query(
@@ -243,28 +267,27 @@ require_once __DIR__ . '/partials/header.php';
 
     </div>
 
-<?php elseif ($err): ?>
-
-    <div class="alert error">
-        ⚠ <?= htmlspecialchars($err) ?>
-    </div>
-
 <?php endif; ?>
 
 <?php if (!$orderInfo): ?>
-    <form method="post" id="orderForm"><input type="hidden" name="action" value="create_order">
+    <div id="clientError" class="alert error" role="alert" style="display:none"></div>
+    <?php if ($err): ?>
+        <div class="alert error" role="alert">⚠ <?= htmlspecialchars($err) ?></div>
+    <?php endif; ?>
+    <form method="post" action="order.php" id="orderForm" novalidate><input type="hidden" name="action" value="create_order">
         <div class="order-layout">
             <section class="panel">
                 <div class="panel-head">
                     <h2>1. Chọn hình thức phục vụ</h2>
                 </div>
-                <div class="choice-row"><label class="choice"><input type="radio" name="hinhThuc" value="Tại bàn" checked
+                <div class="choice-row"><label class="choice"><input type="radio" name="hinhThuc" value="Tại bàn" <?= $oldHinhThuc !== 'Mang đi' ? 'checked' : '' ?>
                             onchange="toggleTables()"><span>🪑 Tại bàn</span></label><label class="choice"><input
-                            type="radio" name="hinhThuc" value="Mang đi" onchange="toggleTables()"><span>🥡 Mang
+                            type="radio" name="hinhThuc" value="Mang đi" <?= $oldHinhThuc === 'Mang đi' ? 'checked' : '' ?> onchange="toggleTables()"><span>🥡 Mang
                             đi</span></label></div>
                 <div id="tableBox"><label>Bàn phục vụ<select name="maBan">
                             <option value="">-- Chọn bàn --</option><?php foreach ($tables as $t): ?>
-                                <option value="<?= $t['MaBan'] ?>" <?= $t['TrangThai'] !== 'Trống' ? 'disabled' : '' ?>><?= $t['TenBan'] ?>
+                                <option value="<?= htmlspecialchars($t['MaBan']) ?>" <?= $t['TrangThai'] !== 'Trống' ? 'disabled' : '' ?>
+                                    <?= ($old['maBan'] ?? '') === $t['MaBan'] && $t['TrangThai'] === 'Trống' ? 'selected' : '' ?>><?= $t['TenBan'] ?>
                                     ·
                                     <?= $t['SucChua'] ?> chỗ · <?= $t['TrangThai'] ?>
                                 </option><?php endforeach; ?>
@@ -272,7 +295,7 @@ require_once __DIR__ . '/partials/header.php';
                     <div class="hint">Bàn đang có khách bị khóa, đúng dòng sự kiện phụ của báo cáo.</div>
                 </div><label>Khách hàng tích điểm (tùy chọn)<select name="maKH">
                         <option value="">Khách vãng lai</option><?php foreach ($customers as $c): ?>
-                            <option value="<?= $c['MaKH'] ?>"><?= htmlspecialchars($c['HoTen']) ?> · <?= $c['SoDienThoai'] ?></option>
+                            <option value="<?= htmlspecialchars($c['MaKH']) ?>" <?= ($old['maKH'] ?? '') === $c['MaKH'] ? 'selected' : '' ?>><?= htmlspecialchars($c['HoTen']) ?> · <?= $c['SoDienThoai'] ?></option>
                         <?php endforeach; ?>
                     </select></label>
             </section>
@@ -282,7 +305,7 @@ require_once __DIR__ . '/partials/header.php';
                     <h2>2. Chọn món</h2>
 
                     <select id="filterCategory" onchange="filterFoods()" style="
-                width:200px;v  
+                width:200px;
                 padding:10px 12px;
                 border:1px solid #dce2ed;
                 border-radius:10px;
@@ -323,7 +346,7 @@ require_once __DIR__ . '/partials/header.php';
                 <div id="items"></div>
                 <div class="total"><span>Tổng tiền tạm tính</span><strong id="total">0 đ</strong></div><label>Ghi chú
                     chung<textarea name="ghiChu" rows="2"
-                        placeholder="Ghi chú đơn hàng của khách"></textarea></label><button class="btn primary big"
+                        placeholder="Ghi chú đơn hàng của khách" maxlength="255"><?= htmlspecialchars((string) ($old['ghiChu'] ?? '')) ?></textarea></label><button class="btn primary big"
                     type="submit">🔥 Báo bếp / Gửi đơn</button>
             </section>
         </div>
@@ -331,6 +354,9 @@ require_once __DIR__ . '/partials/header.php';
 
 <?php endif; ?>
 
+<script>
+    window.__restoreCart = <?= json_encode($restoreCart, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+</script>
 <script>
     function filterFoods() {
         const selectedCategory =
